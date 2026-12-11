@@ -73,8 +73,10 @@
   <section class="card p-4 space-y-2">
     <div class="flex items-center justify-between"><h2 class="text-sm font-semibold text-white">Devices seen by NextDNS</h2>
       <button data-act="dev-load" class="text-[11px] text-indigo-400 underline">Refresh</button></div>
-    <p class="text-xs text-gray-400">Read-only. The curfew applies to the whole profile, not to single devices.</p>
+    <div id="winBtns" class="flex flex-wrap gap-1.5"></div>
+    <p class="text-xs text-gray-400">Devices that sent DNS queries in this window, not a live Wi-Fi list. The curfew applies to the whole profile.</p>
     <div id="devs" class="space-y-1.5"></div>
+    <p class="text-[11px] text-gray-500">Seeing “Unidentified”? The phone is not connecting with a device name, so NextDNS groups its queries together. Logging must also be on in the profile.</p>
   </section>
 </main>
 
@@ -84,7 +86,8 @@ const CATS = ['porn','gambling','dating','piracy','social-networks','gaming','vi
 const SVCS = ['tiktok','youtube','instagram','facebook','snapchat','whatsapp','telegram','discord','netflix','roblox'];
 const DAYS = ['monday','tuesday','wednesday','thursday','friday','saturday','sunday'];
 const FLAGS = [['safeSearch','🔎','Safe Search'],['youtubeRestrictedMode','▶️','YouTube Restricted'],['blockBypass','🛡️','Block Bypass']];
-const DEF = { bridgeUrl:'', token:'', devices:[],
+const WINS = [['15m','Now (15 min)'],['1h','1 hour'],['24h','24 hours'],['7d','7 days']];
+const DEF = { bridgeUrl:'', token:'', devices:[], win:'15m',
   sched:{ mode:'schedule', start:'20:00', end:'08:00', blocked:null },
   pc:{ safeSearch:false, youtubeRestrictedMode:false, blockBypass:false, categories:[], services:[],
        recEnabled:false, recStart:'08:00', recEnd:'20:00', timezone:'Africa/Nairobi' } };
@@ -181,10 +184,11 @@ async function applyPc() {
 
 async function loadDevices() {
   try {
-    const d = ((await nd('GET', '/analytics/devices')) || {}).data;
-    S.devices = (Array.isArray(d) ? d : []).map(x => ({ name:String(x.name || x.model || 'Unnamed device'), queries:Number(x.queries) || 0 }));
+    const j = await call({ action:'devices', window:S.win });
+    const d = (j.data || {}).data;
+    S.devices = (Array.isArray(d) ? d : []).map(x => ({ id:String(x.id || ''), name:String(x.name || ''), model:String(x.model || ''), ip:String(x.localIp || ''), queries:Number(x.queries) || 0 }));
     save();
-  } catch (_) {}
+  } catch (e) { say('diag', 'err', e.message); }
 }
 
 function row(kind, id) {
@@ -212,8 +216,11 @@ function render() {
   $('pcCats').innerHTML = [...new Set([...CATS, ...S.pc.categories.map(x => x.id)])].map(id => row('categories', id)).join('');
   $('pcSvcs').innerHTML = [...new Set([...SVCS, ...S.pc.services.map(x => x.id)])].map(id => row('services', id)).join('');
   $('recOn').checked = S.pc.recEnabled; setVal('recStart', S.pc.recStart); setVal('recEnd', S.pc.recEnd); setVal('recTz', S.pc.timezone);
-  $('devs').innerHTML = S.devices.length ? S.devices.map(d => `<div class="flex justify-between p-2 rounded-lg border border-gray-800 bg-gray-900/60 text-xs"><span class="text-white">${esc(d.name)}</span><span class="text-gray-400">${esc(d.queries)} queries</span></div>`).join('')
-    : '<div class="text-xs text-gray-500">No devices loaded yet.</div>';
+  $('winBtns').innerHTML = WINS.map(([k, l]) => `<button data-act="dev-win" data-win="${k}" class="px-2.5 py-1 rounded-full text-[11px] font-semibold ${S.win === k ? 'bg-indigo-600 text-white' : 'bg-gray-800 text-gray-400'}">${l}</button>`).join('');
+  const label = d => d.name || d.model || (d.id === '__UNIDENTIFIED__' ? 'Unidentified (no device name)' : 'Device ' + d.id);
+  const sub = d => [d.name ? d.model : '', d.ip].filter(Boolean).join(' · ');
+  $('devs').innerHTML = S.devices.length ? S.devices.map(d => `<div class="flex justify-between gap-2 p-2 rounded-lg border border-gray-800 bg-gray-900/60 text-xs"><span class="text-white break-all">${esc(label(d))}${sub(d) ? `<span class="block text-[11px] text-gray-500">${esc(sub(d))}</span>` : ''}</span><span class="text-gray-400 shrink-0">${esc(d.queries)} queries</span></div>`).join('')
+    : '<div class="text-xs text-gray-500">No devices in this window.</div>';
 }
 
 document.addEventListener('click', e => {
@@ -221,6 +228,7 @@ document.addEventListener('click', e => {
   const acts = {
     connect, times:saveTimes, 'pc-load':loadPc, 'pc-apply':applyPc, 'dev-load':loadDevices,
     mode: () => setMode(d.mode),
+    'dev-win': () => { S.win = d.win; save(); loadDevices(); },
     'pc-item': () => { const it = item(d.kind, d.id); it[d.field] = !it[d.field]; save(); },
     'pc-flag': () => { S.pc[d.flag] = !S.pc[d.flag]; save(); },
     'pc-add': () => { const id = safeId($('pcAdd').value); if (!id) return; item('services', id).active = true; $('pcAdd').value = ''; save(); },
